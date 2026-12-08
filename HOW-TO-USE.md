@@ -67,7 +67,7 @@ Everything is also written to `weather-probe.log` next to the script.
 |---|---|
 | `waiting for larp.exe...` forever | Start the game. If your fork's exe has another name, use `-Process <name>`. |
 | `cannot open larp.exe` | Run the fix as the same Windows user as the game. If the game runs as admin, run the fix as admin too. |
-| `weather code not found: not game build 1.0.2.1` | Your game is a different build, so the addresses don't match. Nothing was changed. |
+| `the game was not found in larp.exe after 2 minutes` | The game didn't finish loading within 2 minutes, or your fork runs the game under another exe name. Run it again once you're in-game, or use `-Process <name>`. Nothing was changed. |
 | Window flashes and closes | Run it from a terminal (`cmd`, then `weather-fix.cmd`) to see the error. |
 | Antivirus warning | The script reads and writes the game's memory, which some antivirus tools flag. The source is all in `weather-probe.ps1` if you want to check it. |
 | Still dry | It's probably a dry day in the season's plan. Try Summer, or run with `-Fix -Rain` to force rain and check that it works. |

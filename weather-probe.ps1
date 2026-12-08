@@ -136,6 +136,7 @@ Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class Mem {
   [DllImport("kernel32")] public static extern IntPtr OpenProcess(int a, bool i, int pid);
+  [DllImport("kernel32")] public static extern bool CloseHandle(IntPtr h);
   [DllImport("kernel32")] public static extern bool ReadProcessMemory(IntPtr h, IntPtr a, byte[] b, IntPtr n, out IntPtr r);
   [DllImport("kernel32")] public static extern bool WriteProcessMemory(IntPtr h, IntPtr a, byte[] b, IntPtr n, out IntPtr w);
   [StructLayout(LayoutKind.Sequential)] public struct MBI { public IntPtr Base, AllocBase; public uint AllocProtect; public IntPtr Size; public uint State, Protect, Type; }
@@ -160,30 +161,35 @@ public static class Mem {
 }
 "@
 
-# Started before the game is fine: it waits for it.
-$p = $null
-while (-not ($p = Get-Process $Process -ErrorAction SilentlyContinue | Select-Object -First 1)) {
-    Write-Host "waiting for $Process.exe (start the game; a fork's exe of another name: -Process <name>)..."
-    Start-Sleep -Seconds 5
-}
-$h = [Mem]::OpenProcess(0x0438, $false, $p.Id)   # query, read, write, operation
-if ($h -eq [IntPtr]::Zero) { throw "cannot open $Process.exe (run this from the same user)" }
-
 # The first bytes of the game's force-weather function (0x142370DB0): where they are gives where the game is loaded.
 $sig = [byte[]](0x89,0x0D,0x32,0x54,0x7D,0x08,0x89,0x15,0x30,0x54,0x7D,0x08,0xC5,0xFA,0x11,0x15,0x2C,0x54,0x7D,0x08)
 $want = 0x142370DB0
-$at = [Mem]::Read($h, $want, $sig.Length)
-$d = 0
-if (-not $at -or [BitConverter]::ToString($at) -ne [BitConverter]::ToString($sig)) {
-    # Just after the layer starts the game may not be loaded yet: look again for two minutes.
-    for ($try = 0; ; $try++) {
-        Write-Host 'looking for the game in memory...'
-        $f = [Mem]::Find($h, $sig)
-        if ($f -ge 0) { break }
-        if ($try -ge 12 -or $p.HasExited) { throw 'weather code not found: not game build 1.0.2.1 (nothing was changed)' }
-        Start-Sleep -Seconds 10; $p.Refresh()
+
+# Started before the game is fine: it waits for it. Every $Process.exe is tried, each time: a fork may
+# start it more than once or restart it (the first one gone before the game loads), and the game takes
+# a while to load. Two minutes of looks with no game in any of them, and it gives up.
+$p = $null; $h = [IntPtr]::Zero; $d = 0; $looks = 0
+while ($true) {
+    $all = @(Get-Process $Process -ErrorAction SilentlyContinue)
+    if ($all.Count -eq 0) {
+        Write-Host "waiting for $Process.exe (start the game; a fork's exe of another name: -Process <name>)..."
+        Start-Sleep -Seconds 5; continue
     }
-    $d = $f - $want
+    Write-Host 'looking for the game in memory...'
+    $opened = 0
+    foreach ($c in $all) {
+        $ch = [Mem]::OpenProcess(0x0438, $false, $c.Id)   # query, read, write, operation
+        if ($ch -eq [IntPtr]::Zero) { continue }
+        $opened++
+        $at = [Mem]::Read($ch, $want, $sig.Length)
+        $f = if ($at -and [BitConverter]::ToString($at) -eq [BitConverter]::ToString($sig)) { $want } else { [Mem]::Find($ch, $sig) }
+        if ($f -ge 0) { $p = $c; $h = $ch; $d = $f - $want; break }
+        [void][Mem]::CloseHandle($ch)
+    }
+    if ($p) { break }
+    if ($opened -eq 0) { throw "cannot open $Process.exe: run this as the same user as the game (as administrator if the game runs as administrator)" }
+    if (++$looks -ge 13) { throw "the game was not found in $Process.exe after 2 minutes (nothing was changed). If your fork's game exe has another name: -Process <name>" }
+    Start-Sleep -Seconds 10
 }
 Write-Host ('game base delta: 0x{0:X}' -f $d)
 
