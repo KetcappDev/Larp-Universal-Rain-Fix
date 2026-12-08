@@ -28,6 +28,18 @@ Optional **longer rain** (`-Wetter`) also turns the cloudy hours on either side 
 | Spring | ~78% |
 | Winter | ~23% |
 
+## Using it with sov87's larp-weather-fix
+
+[sov87/larp-weather-fix](https://github.com/sov87/larp-weather-fix) fixes a different set of bugs: weather that missions and scripts lock and never release, plus a season that follows story progress. It doesn't touch the precipitation presets, so rainy weather still doesn't rain with it alone. The two fixes work well together.
+
+Both can change the season, though, so let sov87's fix handle that and start this one with:
+
+```
+weather-fix.cmd -Season game
+```
+
+This fix then only repairs the rain presets and leaves the season to the game and sov87's story sync.
+
 ## Files
 
 | File | What it is |
