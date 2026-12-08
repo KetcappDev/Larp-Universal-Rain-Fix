@@ -1,0 +1,44 @@
+# Larp Universal Rain Fix
+
+Brings the rain back when the console build (1.0.2.1) is run through the **larp** PC layer, on **any fork** of it.
+
+Without it, rain clouds roll in but nothing falls, and some saves hardly ever get rainy weather at all.
+
+- **Works with every larp fork.** It isn't a fork itself, so there's nothing to switch to. Keep the fork you already use. It finds the game in memory by a code signature, so it doesn't depend on any one fork's layout. If your fork renamed `larp.exe`, add `-Process <name>`.
+- **Fixes the cause, not a symptom.** It repairs the broken rain presets for all 45 rainy weather types, and it unsticks the season. No forced weather, no fake rain loop.
+- **No install, no game files touched.** It patches the running game's memory. Close the game and everything is back to stock.
+- **Double-click and play.** Pick a season, keep the window open, and it shows the current weather live.
+
+➡ **[HOW-TO-USE.md](HOW-TO-USE.md)** covers setup, options and troubleshooting.
+
+## What's wrong, and what the fix does
+
+There are two separate bugs:
+
+1. **Rainy weather that doesn't rain.** Every weather type points to a precipitation preset. The rain, shower, drizzle, thunderstorm and tropical-storm types the weather cycle uses all point to regional presets with zero rain. The fix points them at the game's own rainy presets instead (45 types), so rain weather actually rains.
+2. **A save stuck in winter.** The weather follows one of four seasons. Winter is the driest, with rain on about 1 day in 4. Only loading a save, a story script or an event's save/restore ever changes the season. The calendar never does, so a save that starts in winter stays there. The fix sets the season you pick, or follows the in-game month (**Regular**).
+
+Optional **longer rain** (`-Wetter`) also turns the cloudy hours on either side of a shower wet, so it rains for hours instead of minutes.
+
+| Season | Days with rain |
+|---|---|
+| Regular (follows the month) | ~73% over a year |
+| Summer | ~95% |
+| Autumn | ~96% |
+| Spring | ~78% |
+| Winter | ~23% |
+
+## Files
+
+| File | What it is |
+|---|---|
+| `weather-fix.cmd` | The one to double-click. |
+| `weather-probe.ps1` | The script that does the work. You can also run it on its own for read-only watching, schedule dumps, etc. (see the header comment). |
+
+## Credits
+
+The game addresses were found with the help of the `rvas.json` from the Menyoo DX12 trainer (MIT).
+
+## License
+
+[MIT](LICENSE). Not affiliated with the game's publisher or the larp layer's authors. Use at your own risk.
