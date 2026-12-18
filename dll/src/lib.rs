@@ -11,7 +11,12 @@
 //!    hash at +0x0C every dry kind has, 0x03ab85b6). They get the thunderstorm's preset (base 10)
 //!    and particles (0x753496ae) and rain hard under their own lightning (+0x1C, left alone).
 //!
-//! The season, the day plans and held weather stay the game's (and the fork's own weather fix's).
+//! 3. Weather a mission or script left held: let go 15 seconds after a mission ends, else after 2 minutes of the same
+//!    held weather (time the clock runs and the weather isn't changing already), as sov87's fix does; the game then
+//!    blends into the hour's step of its day plan. Not beside a fork's own weather fix (sov87's, built in or as a
+//!    ReShade add-on), which does it itself. `LARP_RAIN_FIX_HOLD=0` leaves this part out.
+//!
+//! The season and the day plans stay the game's (and the fork's own weather fix's).
 //! The game is found by the first bytes of its force-weather function (0x142370DB0), wherever the
 //! fork maps it. Memory is copied through Read/WriteProcessMemory on this process, so a pointer not
 //! set yet fails a read and never faults. `LARP_RAIN_FIX=0` leaves it out. Events go to
@@ -35,6 +40,74 @@ const TYPE_SIZE: u64 = 0x38;
 const FIRST_REGIONAL: u64 = 17;
 const NO_PARTICLES: u32 = 0x03ab_85b6;
 const STORM_PARTICLES: u32 = 0x7534_96ae;
+// Held weather (addresses from Menyoo DX12's rvas.json, MIT; the flags' as Beer's, GPL-3.0).
+const LOCK: u64 = 0x1_4AB4_61D0;
+const OVERRIDE: u64 = 0x1_4AB4_61CC;
+const PERSIST: u64 = 0x1_4AB4_6418;
+const CLOCK_SECS: u64 = 0x1_4AB5_CDD8;
+const MISSION: u64 = 0x1_49E4_0E38;
+const PRESETS: u64 = 0x1_4856_E340;
+const PAUSED: u64 = 0x1_47F0_28B3;
+const OVERTIME: u64 = 0x1_4AB4_61B0;
+const RELEASING: u64 = 0x1_4AB4_61C6;
+const SCRIPT_PREV: u64 = 0x1_4AB4_61E8;
+const SCRIPT_NEXT: u64 = 0x1_4AB4_61EC;
+
+/// Weather held with nothing left to hold it: let go 15 seconds after a mission (one that ended in the last 10
+/// minutes), else after 2 minutes. Told once a second.
+#[derive(Default)]
+struct Hold {
+    secs: u32,
+    since_mission: Option<u32>,
+    busy: bool,
+    what: (i32, u8),
+}
+impl Hold {
+    /// `what`: the forced type (-1: none) and the lock. `busy`: a mission or its weather preset is on. `still`: the
+    /// clock stands or the weather is changing already. True: let it go now.
+    fn tick(&mut self, what: (i32, u8), busy: bool, still: bool) -> bool {
+        self.since_mission = if self.busy && !busy { Some(0) } else { self.since_mission.map(|s| s + 1).filter(|s| *s < 600) };
+        self.busy = busy;
+        if busy || what != self.what || (what.0 < 0 && what.1 == 0) {
+            self.secs = 0;
+            self.what = what;
+            return false;
+        }
+        if still {
+            return false;
+        }
+        self.secs += 1;
+        if self.secs < if self.since_mission.is_some() { 15 } else { 120 } {
+            return false;
+        }
+        *self = Hold::default();
+        true
+    }
+}
+
+/// The fork's own weather fix is on (sov87's, built in or as its ReShade add-on): it lets held weather go itself.
+/// vodka's is off unless LARP_WEATHER_FIX=1, dilih's on unless =0, Beer's per BEER_WEATHER (or BEER_WEATHER_FIX=1).
+fn forks_own_fix(exe: &std::path::Path, env: impl Fn(&str) -> Option<String>) -> bool {
+    let has = |b: &[u8], s: &[u8]| b.windows(s.len()).any(|w| w == s);
+    let get = |k: &str| env(k).map(|v| v.trim().to_lowercase());
+    if exe.with_file_name("larp-weather-fix.addon64").is_file() {
+        return true;
+    }
+    let Ok(b) = std::fs::read(exe) else { return false };
+    if has(&b, b"BEER_WEATHER_FIX") {
+        return match get("BEER_WEATHER").or_else(|| get("LARP_WEATHER")).filter(|v| !v.is_empty()) {
+            Some(v) => v == "fix" || v == "varied",
+            None => get("BEER_WEATHER_FIX").or_else(|| get("LARP_WEATHER_FIX")).as_deref() == Some("1"),
+        };
+    }
+    let v = get("LARP_WEATHER_FIX");
+    has(&b, b"LARP_WEATHER_FIX")
+        && if has(&b, b"LARP_WEATHER_FIX=1 installs") {
+            v.as_deref().is_some_and(|v| ["1", "on", "true"].contains(&v))
+        } else {
+            v.as_deref() != Some("0")
+        }
+}
 
 /// A rainy kind's base type, whose preset rains like it.
 fn rainy_base(kind: u32) -> Option<u64> {
@@ -201,9 +274,34 @@ fn run() {
         return;
     };
     say(&format!("found the game (moved by {d:#x}); waiting for its weather"));
+    let off = |k: &str| matches!(std::env::var(k).as_deref().map(str::trim), Ok("0" | "off" | "false"));
+    let release = if off("LARP_RAIN_FIX_HOLD") {
+        say("held weather: left alone (LARP_RAIN_FIX_HOLD=0)");
+        false
+    } else if std::env::current_exe().is_ok_and(|e| forks_own_fix(&e, |k| std::env::var(k).ok())) {
+        say("held weather: this fork's own weather fix lets it go");
+        false
+    } else {
+        true
+    };
+    let (mut hold, mut sec) = (Hold::default(), -1);
+    let i32_at = |a: u64| u32_at(a.wrapping_add(d)).map_or(-1, |v| v as i32);
+    let u8_at = |a: u64| read::<1>(a.wrapping_add(d)).map_or(0, |b| b[0]);
     // A half-loaded table looks like another layout for a moment: warn only if it stays so.
     let mut odd = 0;
     loop {
+        if release {
+            let presets = u64_at(PRESETS.wrapping_add(d)).filter(|m| *m != 0).and_then(|m| u32_at(m + 4)).unwrap_or(0);
+            let s = i32_at(CLOCK_SECS);
+            let stopped = u8_at(PAUSED) != 0 || s == std::mem::replace(&mut sec, s);
+            let changing = i32_at(OVERTIME) != -1 || u8_at(RELEASING) != 0 || (i32_at(SCRIPT_PREV) != -1 && i32_at(SCRIPT_NEXT) != -1);
+            if hold.tick((i32_at(OVERRIDE), u8_at(LOCK)), u8_at(MISSION) != 0 || presets != 0, stopped || changing) {
+                write(LOCK.wrapping_add(d), &[0]);
+                write(OVERRIDE.wrapping_add(d), &(-1i32).to_le_bytes());
+                write(PERSIST.wrapping_add(d), &(-1i32).to_le_bytes());
+                say("held weather let go: no mission holds it; the day plan goes on");
+            }
+        }
         match repair(d) {
             Some(n) => {
                 odd = 0;
@@ -260,6 +358,18 @@ mod tests {
         assert_eq!(particles(0x606d_fa69, NO_PARTICLES), Some(STORM_PARTICLES));
         assert_eq!(particles(0xb677_829f, 0x2f81_3006), None); // has a shower's particles
         assert_eq!(particles(0x54a6_9840, NO_PARTICLES), None);
+    }
+
+    #[test]
+    fn held_weather_is_let_go_only_when_nothing_holds_it() {
+        let after = |h: &mut Hold, what, busy, still| (1..=300).find(|_| h.tick(what, busy, still));
+        let mut h = Hold::default();
+        assert_eq!(after(&mut h, (-1, 0), false, false), None); // nothing held
+        assert_eq!(after(&mut h, (42, 1), true, false), None); // a mission holds it
+        assert_eq!(after(&mut h, (42, 1), false, false), Some(15)); // just after the mission
+        let mut h = Hold::default();
+        assert_eq!(after(&mut h, (42, 1), false, true), None); // clock stands
+        assert_eq!(after(&mut h, (42, 1), false, false), Some(120)); // a trainer or a stuck script
     }
 
     #[test]

@@ -41,6 +41,7 @@ weather-fix.cmd -Season summer -Wetter
 | `-Season calendar` | follow the in-game month (Dec–Feb winter, Mar–May spring, Jun–Aug summer, Sep–Nov autumn) |
 | `-Season game` | leave the season alone, fix only the missing rain |
 | `-Wetter` | longer rain (stays on until the game restarts) |
+| `-KeepHeld` | leave weather a mission or script left held alone (otherwise it's let go 15 s after the mission, or after 2 minutes) |
 | `-Process <name>` | the layer's exe name without `.exe`, for forks that renamed `larp.exe` |
 | `-Launch <file or folder>` | start the game's launcher (e.g. `play.cmd`) after the questions |
 

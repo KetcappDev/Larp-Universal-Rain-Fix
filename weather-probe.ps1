@@ -30,8 +30,12 @@
 #   ... -Season calendar  follow the in-game month (Dec-Feb winter, Mar-May spring, Jun-Aug summer,
 #                         Sep-Nov autumn; the clock at 0x14AB5CDC0 keeps the month, 0-based, at +8)
 #   ... -Season game      leave the season to the game;  -Season ask  ask at the start (Enter: Regular = calendar, no longer rain)
+#   ... -KeepHeld   with -Fix: leave weather a mission or script left held alone. Otherwise it is let go 15 s after a
+#                   mission ends, else after 2 minutes of the same held weather (the clock running, the weather not
+#                   changing already), as sov87's fix does, and the game blends into the hour's day-plan step.
+#                   Skipped by itself beside a fork's own weather fix (sov87's, built in or as a ReShade add-on).
 #   ... -Dashboard        show the weather in this window, redrawn in place, instead of a scrolling log
-param([switch]$Release, [switch]$Fix, [switch]$Rain, [switch]$Schedule, [switch]$Wetter, [switch]$Dashboard,
+param([switch]$Release, [switch]$Fix, [switch]$Rain, [switch]$KeepHeld, [switch]$Schedule, [switch]$Wetter, [switch]$Dashboard,
       [ValidateSet('winter', 'spring', 'summer', 'autumn', 'calendar', 'game', 'ask')][string]$Season = 'game',
       [int]$Seconds = 2,
       [string]$Process = 'larp',   # the layer's exe name without .exe, for a fork that names it otherwise
@@ -517,11 +521,55 @@ function Draw {
     $fx = @()
     if ($Fix) { $fx += 'rain fix on' }
     if ($Wetter -and $Fix) { $fx += 'longer rain on' }
+    if ($script:letGo) { $fx += 'held weather let go' }
     $L.Add(@(@(('   ' + ($fx -join ' · ')), 'DarkGreen'), @('      keep this window open; it stops when the game closes', 'DarkGray')))
     Paint $L
 }
 
 $script:last = ''; $script:lastDay = ''; $script:wetFor = 0
+
+# The fork's own weather fix is on (sov87's, built in or its ReShade add-on): it lets held weather go itself.
+# vodka's is off unless LARP_WEATHER_FIX=1, dilih's on unless =0, Beer's per BEER_WEATHER (or BEER_WEATHER_FIX=1).
+# The fork's switches are read from this window's environment, as play.cmd sets them.
+function ForksOwnFix {
+    $exe = $p.Path; if (-not $exe) { return $false }
+    if (Test-Path (Join-Path (Split-Path $exe) 'larp-weather-fix.addon64')) { return $true }
+    try { $b = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe)) } catch { return $false }
+    $get = { param($k) $v = [Environment]::GetEnvironmentVariable($k); if ($v) { $v.Trim().ToLower() } else { $null } }
+    if ($b.Contains('BEER_WEATHER_FIX')) {
+        $w = & $get 'BEER_WEATHER'; if (-not $w) { $w = & $get 'LARP_WEATHER' }
+        if ($w) { return ($w -eq 'fix' -or $w -eq 'varied') }
+        $f = & $get 'BEER_WEATHER_FIX'; if (-not $f) { $f = & $get 'LARP_WEATHER_FIX' }
+        return $f -eq '1'
+    }
+    if (-not $b.Contains('LARP_WEATHER_FIX')) { return $false }
+    $v = & $get 'LARP_WEATHER_FIX'
+    if ($b.Contains('LARP_WEATHER_FIX=1 installs')) { return @('1', 'on', 'true') -contains $v }
+    $v -ne '0'
+}
+$script:letGo = $Fix -and -not $KeepHeld
+if ($script:letGo -and (ForksOwnFix)) { $script:letGo = $false; Say "held weather: this fork's own weather fix lets it go" }
+$script:hSecs = 0; $script:hSince = -1; $script:hBusy = $false; $script:hWhat = ''; $script:hSec = -1
+# Weather held with nothing left to hold it: let go 15 s after a mission (one that ended in the last 10 minutes),
+# else after 2 minutes. Each look counts $Seconds.
+function LetGoHeld {
+    $m = I64 0x14856E340; $presets = if ($m) { U32Abs ($m + 4) } else { 0 }
+    $busy = (U8 0x149E40E38) -ne 0 -or $presets -ne 0
+    $what = '{0}/{1}' -f (I32 0x14AB461CC), (U8 0x14AB461D0)
+    $s = I32 (0x14AB5CDC0 + 0x18); $stopped = (U8 0x147F028B3) -ne 0 -or $s -eq $script:hSec; $script:hSec = $s
+    $changing = (I32 0x14AB461B0) -ne -1 -or (U8 0x14AB461C6) -ne 0 -or ((I32 0x14AB461E8) -ne -1 -and (I32 0x14AB461EC) -ne -1)
+    if ($script:hBusy -and -not $busy) { $script:hSince = 0 } elseif ($script:hSince -ge 0) { $script:hSince += $Seconds; if ($script:hSince -ge 600) { $script:hSince = -1 } }
+    $script:hBusy = $busy
+    if ($busy -or $what -ne $script:hWhat -or $what -match '^-\d+/0$') { $script:hSecs = 0; $script:hWhat = $what; return }
+    if ($stopped -or $changing) { return }
+    $script:hSecs += $Seconds
+    if ($script:hSecs -lt $(if ($script:hSince -ge 0) { 15 } else { 120 })) { return }
+    $script:hSecs = 0; $script:hSince = -1; $script:hWhat = ''
+    [void][Mem]::Write($h, 0x14AB461D0 + $d, [byte[]](0))
+    [void][Mem]::Write($h, 0x14AB461CC + $d, [BitConverter]::GetBytes([int]-1))
+    [void][Mem]::Write($h, 0x14AB46418 + $d, [BitConverter]::GetBytes([int]-1))
+    Say 'held weather let go: no mission holds it; the day plan goes on'
+}
 # One look at the game: re-applies the fixes where the game made its tables again, logs changes.
 function Tick {
     SetSeason
@@ -549,6 +597,7 @@ function Tick {
     }
     # The table is made again when the world loads again (a save, a mission restart): repair it again.
     if ($Fix) { $c = Repair; if ($c -gt 0) { Say "rain fix: $c rainy weather types given their rain" } }
+    if ($script:letGo) { LetGoHeld }
 }
 
 if ($Dashboard) {
