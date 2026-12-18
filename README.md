@@ -11,6 +11,18 @@ Without it, rain clouds roll in but nothing falls, and some saves hardly ever ge
 
 ➡ **[HOW-TO-USE.md](HOW-TO-USE.md)** covers setup, options and troubleshooting.
 
+## As a DLL mod (`bin\mods`)
+
+No window to keep open: download **`rain-fix.dll`** from [Releases](../../releases/latest) and put it in your fork's `bin\mods` folder (make the folder if it isn't there). The fork loads it when the game starts.
+
+- It fixes the rain and the thunder (the 53 types above) and nothing else. The season stays the game's or your fork's weather fix's. To pick a season, use the script with `-Season`.
+- It writes `rain-fix.log` next to itself. A working run ends with `59 weather fields mended: rainy types rain, thunder rains`.
+- `LARP_RAIN_FIX=0` turns it off without removing it.
+- Tested on larp-more-better 0.6.3. It works on any fork whose larp loads DLLs from `bin\mods` (more-better and the forks built on it, larp frontier, and others). A fork that only loads a `winmm.dll` proxy won't load it from there.
+- Remove the file to uninstall.
+
+The source is in [`dll/`](dll) (Rust: `cargo build --release`).
+
 ## What's wrong, and what the fix does
 
 There are three separate bugs:
@@ -46,6 +58,7 @@ This fix then only repairs the rain presets and leaves the season to the game an
 | File | What it is |
 |---|---|
 | `weather-fix.cmd` | The one to double-click. |
+| `dll/` | The DLL mod's source (`rain-fix.dll` is in Releases). |
 | `weather-probe.ps1` | The script that does the work. You can also run it on its own for read-only watching, schedule dumps, etc. (see the header comment). |
 
 ## Credits
