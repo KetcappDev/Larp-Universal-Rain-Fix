@@ -54,8 +54,8 @@ weather-fix.cmd -Launch "C:\path\to\your\game\play.cmd"
 
 ```
 powershell -ExecutionPolicy Bypass -File weather-probe.ps1              # watch only, changes nothing
-powershell -ExecutionPolicy Bypass -File weather-probe.ps1 -Fix -Rain   # fix, then force rain now to test it
-powershell -ExecutionPolicy Bypass -File weather-probe.ps1 -Release     # let the weather cycle run again after -Rain
+powershell -ExecutionPolicy Bypass -File weather-probe.ps1 -Fix -Rain   # fix, then make today rain (to test it; load a save to undo)
+powershell -ExecutionPolicy Bypass -File weather-probe.ps1 -Release     # let go of weather a mission or script holds
 powershell -ExecutionPolicy Bypass -File weather-probe.ps1 -Schedule    # write the whole weather schedule to the log
 ```
 
@@ -70,7 +70,7 @@ Everything is also written to `weather-probe.log` next to the script.
 | `the game was not found in larp.exe after 2 minutes` | The game didn't finish loading within 2 minutes, or your fork runs the game under another exe name. Run it again once you're in-game, or use `-Process <name>`. Nothing was changed. |
 | Window flashes and closes | Run it from a terminal (`cmd`, then `weather-fix.cmd`) to see the error. |
 | Antivirus warning | The script reads and writes the game's memory, which some antivirus tools flag. The source is all in `weather-probe.ps1` if you want to check it. |
-| Still dry | It's probably a dry day in the season's plan. Try Summer, or run with `-Fix -Rain` to force rain and check that it works. |
+| Still dry | It's probably a dry day in the season's plan. Try Summer, or run with `-Fix -Rain` to make today rain and check that it works. Forcing a weather with a trainer changes the sky but never rains: rain only comes through the day plan. |
 
 ## Uninstall
 

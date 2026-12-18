@@ -118,8 +118,8 @@ if ($Launch) { Start-Process -FilePath $Launch -WorkingDirectory (Split-Path -Pa
 $kinds = @{
     'f5a87b65' = 'kindA'; '36a83d84' = 'clear'; '614a1f91' = 'sunny'; '2547e9ac' = 'mist'; 'ae737644' = 'foggy'
     '7e854040' = 'scattered'; '30fdaf5c' = 'clouds'; 'd978b73f' = 'kindB'; 'bb898d2d' = 'overcast'; 'e7722212' = 'kindC'
-    '54a69840' = 'RAIN'; '7d710bf6' = 'HEAVYRAIN'; 'e72679d5' = 'SHOWER'; '995c7f44' = 'DRIZZLE'; 'b677829f' = 'thunder'
-    '606dfa69' = 'thunderlightning'; '7c1c4a13' = 'THUNDERSTORM'; '6515d1fa' = 'TROPICALSTORM'; '320d0951' = 'HURRICANE'
+    '54a69840' = 'RAIN'; '7d710bf6' = 'HEAVYRAIN'; 'e72679d5' = 'SHOWER'; '995c7f44' = 'DRIZZLE'; 'b677829f' = 'THUNDER'
+    '606dfa69' = 'THUNDERLIGHTNING'; '7c1c4a13' = 'THUNDERSTORM'; '6515d1fa' = 'TROPICALSTORM'; '320d0951' = 'HURRICANE'
 }
 
 # Kind (name hash at the record [+0x30] points to) -> the base type whose preset rains like it.
@@ -130,7 +130,13 @@ $rainy = @{
     '995c7f44' = 7    # drizzle       -> drizzle 0.4
     '7c1c4a13' = 10   # thunderstorm  -> thunderstorm 1.0
     '6515d1fa' = 11   # tropicalstorm -> hurricane's 0.8
+    'b677829f' = 10   # thunder       -> thunderstorm 1.0, with its rain particles (below)
+    '606dfa69' = 10   # thunderlightning -> the same
 }
+# Thunder and thunder and lightning also have no rain particles: the hash at the record +0x0C is 03ab85b6, the one
+# every dry kind has, so a rainy preset alone leaves them dry. They get the thunderstorm's (753496ae) and rain hard
+# under their own lightning (+0x1C, left alone).
+$noParticles = 0x03ab85b6; $stormParticles = [uint32]1966380718   # 0x753496ae
 
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -238,6 +244,13 @@ function Repair {
         if (-not ((RainOf $want) -gt 0)) { Say "preset of type $($rainy[$kind]) does not rain: not this build's layout, nothing changed"; return -1 }
         if ([Mem]::Write($h, $at, [BitConverter]::GetBytes([long]$want))) { $changed++ }
     }
+    for ($i = 17; $i -lt $n; $i++) {
+        $rec = Abs64 ($t + $i * 0x38 + 0x30); if (-not $rec) { continue }
+        $kind = '{0:x8}' -f (U32Abs $rec)
+        if ($kind -ne 'b677829f' -and $kind -ne '606dfa69') { continue }
+        $at = $t + $i * 0x38 + 0x0C
+        if ((U32Abs $at) -eq $noParticles -and [Mem]::Write($h, $at, [BitConverter]::GetBytes($stormParticles))) { $changed++ }
+    }
     $changed
 }
 
@@ -289,12 +302,17 @@ if ($Fix) {
             if ($rec -and ('{0:x8}' -f [BitConverter]::ToUInt32([Mem]::Read($h, $rec, 4), 0)) -eq '54a69840') { $pick = $i }
         }
         if ($pick -ge 0) {
-            # As the trainer's direct weather write: both ends of the blend this type, held.
-            [void][Mem]::Write($h, 0x14AB46190 + $d, [BitConverter]::GetBytes([int]$pick))
-            [void][Mem]::Write($h, 0x14AB46194 + $d, [BitConverter]::GetBytes([int]$pick))
-            [void][Mem]::Write($h, 0x14AB46198 + $d, [BitConverter]::GetBytes([single]0))
-            [void][Mem]::Write($h, 0x14AB461D0 + $d, [byte[]](1))
-            Say "rain: weather type $pick held (run again with -Release to let the cycle go on)"
+            # Today's day plan, every step this rain type: the game blends into it by itself. Holding the weather (the
+            # trainers' write of both ends of the blend) changes the sky only and never rains, not even the game's own
+            # rain type: rain follows the day plan's step. Loading a save makes the plans again.
+            $sub = (Abs64 ((I64 0x14AB46538) + (I32 0x14AB46548) * 24 + 8)) + (I32 0x14AB4654C) * 40
+            $days = U16Abs ($sub + 0x10)
+            if ($days -gt 0) {
+                $plan = (I64 0x14AB46528) + (U32Abs ((Abs64 ($sub + 8)) + ((I32 0x14AB46550) % $days) * 4)) * 80
+                $ty = Abs64 ($plan + 0x20); $steps = U16Abs ($plan + 0x38)
+                for ($j = 0; $j -lt $steps; $j++) { [void][Mem]::Write($h, $ty + $j * 4, [BitConverter]::GetBytes([int]$pick)) }
+                Say "rain: today's plan set to weather type $pick; it rains within a minute or two (load a save to undo)"
+            }
         }
     }
 }
@@ -377,7 +395,7 @@ function Wetten {
         $names = foreach ($t in $types) { KindOf $t }
         for ($j = 0; $j -lt $types.Count; $j++) {
             # Rain kinds are the upper-case names (HURRICANE left as it is).
-            if ($names[$j] -cnotmatch '^(RAIN|HEAVYRAIN|SHOWER|DRIZZLE|THUNDERSTORM|TROPICALSTORM)$') { continue }
+            if ($names[$j] -cnotmatch '^(RAIN|HEAVYRAIN|SHOWER|DRIZZLE|THUNDER|THUNDERLIGHTNING|THUNDERSTORM|TROPICALSTORM)$') { continue }
             foreach ($k in ($j - 1), ($j + 1)) {
                 if ($k -lt 0 -or $k -ge $types.Count) { continue }
                 # From the names as read, not as written: rain spreads one step, not along the plan.
